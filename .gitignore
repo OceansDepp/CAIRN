@@ -1,0 +1,28 @@
+
+# ===== outputs =====
+outputs/
+outputs/**
+
+# ===== python cache =====
+__pycache__/
+**/__pycache__/
+*.pyc
+*.pyo
+*.pyd
+
+# ===== wandb =====
+wandb/
+
+# ===== env =====
+.env
+.venv
+venv/
+
+# ===== editor =====
+.vscode/
+.idea/
+
+# ===== OS =====
+.DS_Store
+Thumbs.db
+

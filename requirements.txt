@@ -1,0 +1,29 @@
+# Verified with Python 3.10, torch 2.11.0+cu128, transformers 5.20.2, peft 0.21.3.
+# Install torch/torchvision first, matched to your CUDA version:
+#   pip install torch torchvision --index-url https://download.pytorch.org/whl/cu128
+#
+# Lower bounds rather than exact pins: transformers must be recent enough to know
+# the Qwen3 architecture, and peft recent enough to match the checkpoint's LoRA
+# module naming.
+
+transformers>=4.51
+peft>=0.10
+numpy>=1.26
+pandas>=2.0
+scipy>=1.11
+tqdm>=4.65
+PyYAML>=6.0
+termcolor>=2.3
+wandb>=0.16
+
+# Captioning metrics (BLEU / METEOR / ROUGE-L / CIDEr). METEOR shells out to Java,
+# so a JRE must be on PATH.
+pycocoevalcap>=1.2
+
+# Point-cloud I/O (utils/pc_util.py).
+plyfile>=1.0
+trimesh>=3.23
+
+# Optional:
+#   apex     — only for fused optimizers; utils/optimizer.py falls back without it.
+#   flash-attn — not required. The model requests attn_implementation="sdpa".

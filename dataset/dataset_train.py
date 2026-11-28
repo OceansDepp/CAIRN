@@ -1,0 +1,171 @@
+import logging
+import os
+import json
+
+import numpy as np
+import torch
+
+from dataset.base_dataset import BaseDataset, update_caption
+import glob
+import random
+from prompts.prompts import obj_caption_wid_prompt
+from torch.nn.utils.rnn import pad_sequence
+
+logger = logging.getLogger(__name__)
+
+
+
+class TrainDataset(BaseDataset):
+
+    cached_feats = {}
+
+    def __init__(self, ann_list, config, **kwargs):
+        super().__init__()
+        self.feat_dim = config.model.input_dim
+        self.img_feat_dim = config.model.img_input_dim
+        self.max_obj_num = config.model.max_obj_num
+
+        feat_file, img_feat_file, attribute_file, anno_file = ann_list[:4]
+        self.attributes = torch.load(attribute_file, map_location='cpu') if attribute_file is not None else None
+        self.anno = json.load(open(anno_file, 'r'))
+
+        if len(ann_list) > 4:
+            sample_ratio = ann_list[-1]
+            if sample_ratio < 1:
+                self.anno = random.sample(self.anno, int(sample_ratio * len(self.anno)))
+
+        # >>> edge features (VL-SAT) >>>
+        edge_feat_file = getattr(config, 'edge_feat_train_file', None)
+        if edge_feat_file and os.path.exists(edge_feat_file):
+            if edge_feat_file in TrainDataset.cached_feats:
+                self.edge_data = TrainDataset.cached_feats[edge_feat_file]
+            else:
+                logger.info("Loading edge features from %s", edge_feat_file)
+                self.edge_data = torch.load(edge_feat_file, map_location='cpu')
+                TrainDataset.cached_feats[edge_feat_file] = self.edge_data
+            sample_scene = next(iter(self.edge_data.values()))
+            self.edge_knn = sample_scene["neighbor_ids"].shape[1]
+        # Merge HM3D edge features so XR tasks (HM3D scene IDs) also get edge data
+        for extra_key in ('hm3d_edge_feat_file', 'hm3d_mr_edge_feat_file'):
+            extra_file = getattr(config, extra_key, None)
+            if extra_file and os.path.exists(extra_file):
+                if extra_file in TrainDataset.cached_feats:
+                    extra_edge = TrainDataset.cached_feats[extra_file]
+                else:
+                    logger.info("Loading HM3D edge features from %s", extra_file)
+                    extra_edge = torch.load(extra_file, map_location='cpu')
+                    TrainDataset.cached_feats[extra_file] = extra_edge
+                if self.edge_data is None:
+                    self.edge_data = extra_edge
+                    sample_scene = next(iter(self.edge_data.values()))
+                    self.edge_knn = sample_scene["neighbor_ids"].shape[1]
+                else:
+                    self.edge_data = {**self.edge_data, **extra_edge}
+        # <<< edge features <<<
+        # >>> hierarchy (room-level) >>>
+        self.use_hierarchy = getattr(config.model, 'use_hierarchy', False)
+        if self.use_hierarchy and attribute_file is not None:
+            room_info_file = attribute_file.replace('_attributes.pt', '_room_info.pt')
+            if room_info_file in TrainDataset.cached_feats:
+                self.room_info = TrainDataset.cached_feats[room_info_file]
+            elif os.path.exists(room_info_file):
+                logger.info("Loading room info from %s", room_info_file)
+                self.room_info = torch.load(room_info_file, map_location='cpu')
+                TrainDataset.cached_feats[room_info_file] = self.room_info
+            else:
+                # Without this file every scene collapses to a single room, which
+                # silently disables the hierarchy the config just asked for. Fail
+                # loudly instead of reporting numbers from a different model.
+                raise FileNotFoundError(
+                    f"use_hierarchy=True but room info is missing: {room_info_file}\n"
+                    f"Its path is derived from the attribute file by replacing "
+                    f"'_attributes.pt' with '_room_info.pt', so it is easy to miss when "
+                    f"staging data. It ships with the released annotations -- check that "
+                    f"ANNO_ROOT is complete, or set model.use_hierarchy=False."
+                )
+        # <<< hierarchy <<<
+
+        if feat_file in TrainDataset.cached_feats and img_feat_file in TrainDataset.cached_feats:
+            self.scene_feats, self.scene_masks = TrainDataset.cached_feats[feat_file]
+            self.scene_img_feats = TrainDataset.cached_feats[img_feat_file]
+        else:
+            if feat_file is not None and os.path.exists(feat_file):
+                self.feats = torch.load(feat_file, map_location='cpu')
+            else:
+                self.feats = None
+            if img_feat_file is not None and os.path.exists(img_feat_file):
+                self.img_feats = torch.load(img_feat_file, map_location='cpu')
+            else:
+                self.img_feats = None
+            if self.attributes is None:
+                self.scene_feats = self.feats
+                self.scene_img_feats = self.scene_masks = None
+            else:
+                self.scene_feats, self.scene_img_feats, self.scene_masks = self.prepare_scene_features()
+            TrainDataset.cached_feats[feat_file] = (self.scene_feats, self.scene_masks)
+            TrainDataset.cached_feats[img_feat_file] = self.scene_img_feats
+
+
+    def __len__(self):
+        return len(self.anno)
+
+    def __getitem__(self, index):
+        if self.attributes is not None and self.anno[index]['scene_id'] not in self.attributes:
+            # print(f"{self.anno[index]['scene_id']} not in attribute file!")
+            return self.__getitem__(random.randint(0, len(self.anno)-1))
+        if "obj_id" in self.anno[index]:
+            obj_id = int(self.anno[index]["obj_id"])
+            if obj_id >= self.max_obj_num:
+                return self.__getitem__(random.randint(0, len(self.anno) - 1))
+        else:
+            obj_id = random.randint(0, self.max_obj_num - 1)
+        if 'prompt' not in self.anno[index]:
+            question = random.choice(obj_caption_wid_prompt).replace('<id>', f"<OBJ{obj_id:03}>")
+        else:
+            question = self.anno[index]["prompt"]
+        caption = self.anno[index]["caption"]
+        scene_id, scene_feat, scene_img_feat, scene_mask, scene_locs, assigned_ids, edge_feats, neighbor_ids, room_ids, room_geo, room_adj = self.get_anno(index)
+        caption = update_caption(caption, assigned_ids)
+        question = update_caption(question, assigned_ids)
+        return scene_feat, scene_img_feat, scene_mask, scene_locs, obj_id, assigned_ids, caption, question, edge_feats, neighbor_ids, room_ids, room_geo, room_adj
+
+
+def train_collate_fn(batch):
+    scene_feats, scene_img_feats, scene_masks, scene_locs, obj_ids, assigned_ids, captions, questions, edge_feats, neighbor_ids, room_ids, room_geos, room_adjs = zip(*batch)
+    batch_scene_feat = pad_sequence(scene_feats, batch_first=True)
+    batch_scene_img_feat = pad_sequence(scene_img_feats, batch_first=True)
+    batch_scene_mask = pad_sequence(scene_masks, batch_first=True).to(torch.bool)
+    batch_scene_locs = pad_sequence(scene_locs, batch_first=True)
+    batch_assigned_ids = pad_sequence(assigned_ids, batch_first=True)
+    obj_ids = torch.tensor(obj_ids)
+    # >>> edge features (N may vary across feature files — pad to max) >>>
+    K = edge_feats[0].shape[1]
+    if K == 0:
+        batch_edge_feats = torch.stack(edge_feats, dim=0)
+        batch_neighbor_ids = torch.stack(neighbor_ids, dim=0)
+    else:
+        batch_edge_feats = pad_sequence([e.view(e.shape[0], -1) for e in edge_feats], batch_first=True)
+        batch_edge_feats = batch_edge_feats.view(batch_edge_feats.shape[0], -1, K, edge_feats[0].shape[2])
+        batch_neighbor_ids = pad_sequence(neighbor_ids, batch_first=True, padding_value=-1)
+    # <<< edge features <<<
+    # >>> hierarchy (room-level) >>>
+    result = {
+        "scene_feat": batch_scene_feat,
+        "scene_img_feat": batch_scene_img_feat,
+        "scene_locs": batch_scene_locs,
+        "scene_mask": batch_scene_mask,
+        "assigned_ids": batch_assigned_ids,
+        "obj_ids": obj_ids,
+        "answers": captions,
+        "questions": questions,
+        # >>> edge features >>>
+        "edge_feats": batch_edge_feats,
+        "neighbor_ids": batch_neighbor_ids,
+        # <<< edge features <<<
+    }
+    if room_ids[0] is not None:
+        result["room_ids"]  = torch.stack(room_ids, dim=0)   # (B, max_obj_num)
+        result["room_geo"]  = list(room_geos)                 # list of (R_i, 7)
+        result["room_adj"]  = list(room_adjs)                 # list of (R_i, R_i) bool
+    # <<< hierarchy <<<
+    return result
