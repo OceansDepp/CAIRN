@@ -11,6 +11,7 @@
 <p align="center">
   <a href="https://arxiv.org/abs/2607.06534"><img src="https://img.shields.io/badge/arXiv-2607.06534-b31b1b.svg" alt="arXiv"></a>
   <a href="https://oceansdepp.github.io/cairn_web/"><img src="https://img.shields.io/badge/Project-Page-4A86C8.svg" alt="Project Page"></a>
+  <a href="https://huggingface.co/datasets/OceansDepp/CAIRN-MR"><img src="https://img.shields.io/badge/%F0%9F%A4%97%20Dataset-CAIRN--MR-yellow.svg" alt="Dataset"></a>
 </p>
 
 ![CAIRN teaser](assets/teaser.png)
@@ -52,7 +53,7 @@ pip install -r requirements.txt
 hf download Qwen/Qwen3-8B --local-dir models/Qwen3-8B
 ```
 
-**Data.** Download the prepared CAIRN-MR and ScanNet annotations and extracted features (51 files, 5.8 GB), and point `ANNO_ROOT` at them:
+**Data.** Download the prepared CAIRN-MR and ScanNet annotations and extracted features (51 files, 5.8 GB) from [Hugging Face](https://huggingface.co/datasets/OceansDepp/CAIRN-MR), and point `ANNO_ROOT` at them:
 
 ```shell
 hf download OceansDepp/CAIRN-MR --repo-type dataset --local-dir annotations
@@ -107,10 +108,9 @@ Predictions (`preds_epoch-1_step0_<task>.json`) and scores are written to `outpu
 
 ## 😊 Acknowledgement
 
-CAIRN is built on the [Chat-Scene](https://github.com/ZzZZCHS/Chat-Scene) codebase, which contributed the object-identifier formulation this work extends; its MIT licence and copyright are retained in [LICENSE](LICENSE).
+We thank the authors of the following open-source projects:
 
-Thanks also to the open source of:
-
+- 3D-LLMs: [Chat-Scene](https://github.com/ZzZZCHS/Chat-Scene)
 - LLMs: [Qwen](https://github.com/QwenLM/Qwen3), [LLaMA](https://github.com/meta-llama/llama3), [Gemma](https://github.com/google-deepmind/gemma), [Mistral](https://github.com/mistralai/mistral-src)
 - 3D datasets: [ScanNet](https://github.com/ScanNet/ScanNet), [HM3D](https://github.com/matterport/habitat-matterport-3dresearch), [SceneVerse](https://github.com/scene-verse/sceneverse), [ScanRefer](https://github.com/daveredrum/ScanRefer), [ReferIt3D](https://github.com/referit3d/referit3d), [Scan2Cap](https://github.com/daveredrum/Scan2Cap), [ScanQA](https://github.com/ATR-DBI/ScanQA), [SQA3D](https://github.com/SilongYong/SQA3D), [Multi3dRefer](https://github.com/3dlg-hcvc/M3DRef-CLIP)
 - Detectors and representations: [Mask3D](https://github.com/JonasSchult/Mask3D), [Uni3D](https://github.com/baaivision/Uni3D), [DINOv2](https://github.com/facebookresearch/dinov2), [VL-SAT](https://github.com/wz7in/CVPR2023-VLSAT)
